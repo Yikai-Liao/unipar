@@ -1,0 +1,58 @@
+{
+  "schema": "benchkit.index.v1",
+  "project": {
+    "id": "unipar",
+    "title": "Unipar",
+    "repo": "Yikai-Liao/unipar",
+    "primary": "unipar"
+  },
+  "uarch": "arm64-unknown",
+  "months": [
+    "2026-12"
+  ],
+  "cases": [
+    {
+      "id": "simd_dot/2m@t4",
+      "operation": "simd_dot",
+      "axes": {
+        "profile": "2m"
+      }
+    },
+    {
+      "id": "parallel_for_fine/64k@t4",
+      "operation": "parallel_for_fine",
+      "axes": {
+        "profile": "64k"
+      }
+    },
+    {
+      "id": "imbalanced_steal/2k@t4",
+      "operation": "imbalanced_steal",
+      "axes": {
+        "profile": "2k"
+      }
+    },
+    {
+      "id": "skewed_groupby/128k@t4",
+      "operation": "skewed_groupby",
+      "axes": {
+        "profile": "128k"
+      }
+    },
+    {
+      "id": "coro_dispatch/8k@t4",
+      "operation": "coro_dispatch",
+      "axes": {
+        "profile": "8k"
+      }
+    },
+    {
+      "id": "async_pingpong/32x32@t4",
+      "operation": "async_pingpong",
+      "axes": {
+        "profile": "32x32"
+      }
+    }
+  ],
+  "updated_at": "2026-12-07T11:26:54.506Z"
+}
