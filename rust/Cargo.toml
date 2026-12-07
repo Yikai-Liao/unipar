@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+[workspace]
+resolver = "2"
+members = ["unipar"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/Yikai-Liao/unipar"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"

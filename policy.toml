@@ -9,7 +9,13 @@ include = [
   "cpp/src/*.cpp",
   "cpp/tests/*.cpp",
   "cpp/CMakeLists.txt",
+  "rust/Cargo.toml",
+  "rust/unipar/Cargo.toml",
+  "rust/unipar/src/**/*.rs",
+  "rust/unipar/tests/**/*.rs",
   "bench/cpp/*.cpp",
+  "bench/rust/Cargo.toml",
+  "bench/rust/src/**/*.rs",
   "bench/catalog.toml",
   "bench/plans/*.toml",
   "tools/*.py",
@@ -22,20 +28,33 @@ exclude = ["bench/cpp/benchkit.hpp"]
 [symlinks]
 "CLAUDE.md" = "AGENTS.md"
 "cpp/CLAUDE.md" = "AGENTS.md"
+"rust/CLAUDE.md" = "AGENTS.md"
 
 [pins]
 bun_package_manager = true
 
 [code]
-core = ["cpp/include/unipar/**/*.hpp", "cpp/src/*.hpp", "cpp/src/*.cpp"]
+core = ["cpp/include/unipar/**/*.hpp", "cpp/src/*.hpp", "cpp/src/*.cpp", "rust/unipar/src/**/*.rs"]
 
 [code.subsystems]
-frontend = ["cpp/include/unipar/*.hpp", "cpp/include/unipar/detail/core.hpp"]
-scheduler = ["cpp/src/scheduler.cpp", "cpp/src/internal.hpp"]
-poller = ["cpp/src/poller.cpp"]
+frontend = [
+  "cpp/include/unipar/*.hpp",
+  "cpp/include/unipar/detail/core.hpp",
+  "rust/unipar/src/lib.rs",
+  "rust/unipar/src/error.rs",
+  "rust/unipar/src/par.rs",
+  "rust/unipar/src/io.rs",
+  "rust/unipar/src/net.rs",
+  "rust/unipar/src/time.rs",
+  "rust/unipar/src/task.rs",
+  "rust/unipar/src/future.rs",
+  "rust/unipar/src/compat/*.rs",
+]
+scheduler = ["cpp/src/scheduler.cpp", "cpp/src/internal.hpp", "rust/unipar/src/scheduler/*.rs"]
+poller = ["cpp/src/poller.cpp", "rust/unipar/src/poller.rs"]
 slab = ["cpp/src/slab.cpp"]
-simd = ["cpp/src/simd.cpp"]
-process = ["cpp/src/process.cpp"]
+simd = ["cpp/src/simd.cpp", "rust/unipar/src/simd.rs"]
+process = ["cpp/src/process.cpp", "rust/unipar/src/shm.rs"]
 
 [code.languages.cpp]
 core = ["cpp/include/unipar/**/*.hpp", "cpp/src/*.hpp", "cpp/src/*.cpp"]
@@ -47,6 +66,26 @@ poller = ["cpp/src/poller.cpp"]
 slab = ["cpp/src/slab.cpp"]
 simd = ["cpp/src/simd.cpp"]
 process = ["cpp/src/process.cpp"]
+
+[code.languages.rust]
+core = ["rust/unipar/src/**/*.rs"]
+
+[code.languages.rust.subsystems]
+frontend = [
+  "rust/unipar/src/lib.rs",
+  "rust/unipar/src/error.rs",
+  "rust/unipar/src/par.rs",
+  "rust/unipar/src/io.rs",
+  "rust/unipar/src/net.rs",
+  "rust/unipar/src/time.rs",
+  "rust/unipar/src/task.rs",
+  "rust/unipar/src/future.rs",
+  "rust/unipar/src/compat/*.rs",
+]
+scheduler = ["rust/unipar/src/scheduler/*.rs"]
+poller = ["rust/unipar/src/poller.rs"]
+simd = ["rust/unipar/src/simd.rs"]
+process = ["rust/unipar/src/shm.rs"]
 
 [[boundaries]]
 name = "public-headers-zero-os-simd"
@@ -74,6 +113,43 @@ forbid_imports = ["^hwy/"]
 reason = "Google Highway SIMD kernels must stay isolated inside cpp/src/simd.cpp."
 
 [[boundaries]]
+name = "rust-core-zero-foreign-runtimes"
+files = ["rust/unipar/src/*.rs", "rust/unipar/src/scheduler/*.rs"]
+forbid_imports = [
+  "^tokio(?:::|$)",
+  "^rayon(?:::|$)",
+  "^rayon_core(?:::|$)",
+  "^io_uring(?:::|$)",
+]
+reason = "Core Rust runtime modules must remain zero-dependency and platform-agnostic; external runtime adapters stay isolated under rust/unipar/src/compat/."
+
+[[boundaries]]
+name = "rust-simd-containment"
+files = [
+  "rust/unipar/src/lib.rs",
+  "rust/unipar/src/error.rs",
+  "rust/unipar/src/par.rs",
+  "rust/unipar/src/io.rs",
+  "rust/unipar/src/net.rs",
+  "rust/unipar/src/time.rs",
+  "rust/unipar/src/task.rs",
+  "rust/unipar/src/future.rs",
+  "rust/unipar/src/shm.rs",
+  "rust/unipar/src/poller.rs",
+  "rust/unipar/src/scheduler/*.rs",
+  "rust/unipar/src/compat/*.rs",
+]
+forbid_imports = ["^(?:core|std)::arch(?:::|$)"]
+forbid_patterns = ["(?:core|std)::arch::"]
+reason = "Architecture-specific SIMD intrinsics and multi-accumulator vector kernels must stay isolated inside rust/unipar/src/simd.rs."
+
+[[boundaries]]
+name = "rust-scheduler-zero-seqcst"
+files = ["rust/unipar/src/scheduler/*.rs"]
+forbid_patterns = ["Ordering::SeqCst"]
+reason = "Scheduler work-stealing queues, affinity rings, and shard mailboxes must use Acquire/Release/AcqRel orderings without sequentially-consistent fences."
+
+[[boundaries]]
 name = "portable-build-paths"
 files = [
   "CMakeLists.txt",
@@ -82,10 +158,16 @@ files = [
   "cpp/src/*.hpp",
   "cpp/src/*.cpp",
   "cpp/tests/*.cpp",
+  "rust/Cargo.toml",
+  "rust/unipar/Cargo.toml",
+  "rust/unipar/src/**/*.rs",
+  "rust/unipar/tests/**/*.rs",
   "bench/cpp/*.cpp",
+  "bench/rust/Cargo.toml",
+  "bench/rust/src/**/*.rs",
 ]
 forbid_patterns = ["/opt/homebrew", "/Users/", "/home/"]
-reason = "Use CMake config packages, PkgConfig, or FetchContent rather than machine-specific filesystem paths."
+reason = "Use CMake config packages, PkgConfig, FetchContent, or Cargo dependencies rather than machine-specific filesystem paths."
 
 [[max_loc]]
 name = "core-abi-concise"
@@ -98,6 +180,12 @@ name = "simd-kernels-concise"
 files = ["cpp/src/simd.cpp"]
 max_lines = 250
 reason = "Keep privately compiled Highway reduction kernels concise and uniform."
+
+[[max_loc]]
+name = "rust-simd-kernels-concise"
+files = ["rust/unipar/src/simd.rs"]
+max_lines = 250
+reason = "Keep isolated multi-accumulator Rust SIMD reduction kernels concise and uniform."
 
 [[max_loc]]
 name = "slab-allocator-concise"

@@ -29,6 +29,49 @@ if(UNIPAR_BUILD_BENCHMARKS)
     unipar_apply_warnings(unipar_bench_worker)
     unipar_apply_native_arch(unipar_bench_worker)
 
+    find_program(
+        UNIPAR_CARGO_EXECUTABLE
+        NAMES cargo
+        HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin"
+    )
+    if(UNIPAR_CARGO_EXECUTABLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/rust/Cargo.toml")
+        set(UNIPAR_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust-bench")
+        if(MSVC)
+            set(UNIPAR_RUST_BENCH_LIB "${UNIPAR_RUST_TARGET_DIR}/release/unipar_rust_bench.lib")
+        else()
+            set(UNIPAR_RUST_BENCH_LIB "${UNIPAR_RUST_TARGET_DIR}/release/libunipar_rust_bench.a")
+        endif()
+
+        set(UNIPAR_CARGO_RUSTFLAGS "")
+        if(UNIPAR_NATIVE_ARCH AND NOT CMAKE_CROSSCOMPILING)
+            set(UNIPAR_CARGO_RUSTFLAGS "-C target-cpu=native")
+        endif()
+
+        file(GLOB_RECURSE UNIPAR_RUST_SOURCES CONFIGURE_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/unipar/src/*.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rust/unipar/Cargo.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/bench/rust/src/*.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/bench/rust/Cargo.toml"
+        )
+
+        add_custom_command(
+            OUTPUT "${UNIPAR_RUST_BENCH_LIB}"
+            COMMAND "${CMAKE_COMMAND}" -E env
+                "PATH=$ENV{HOME}/.cargo/bin:$ENV{PATH}"
+                "RUSTFLAGS=${UNIPAR_CARGO_RUSTFLAGS}"
+                "${UNIPAR_CARGO_EXECUTABLE}" build --release
+                --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/bench/rust/Cargo.toml"
+                --target-dir "${UNIPAR_RUST_TARGET_DIR}"
+            DEPENDS ${UNIPAR_RUST_SOURCES}
+            COMMENT "Building Rust benchmark peers (rust-unipar + rayon-tokio)"
+            VERBATIM
+        )
+        add_custom_target(unipar_rust_bench_build DEPENDS "${UNIPAR_RUST_BENCH_LIB}")
+        add_dependencies(unipar_bench_worker unipar_rust_bench_build)
+        target_compile_definitions(unipar_bench_worker PRIVATE UNIPAR_HAS_RUST_BENCH=1)
+        target_link_libraries(unipar_bench_worker PRIVATE "${UNIPAR_RUST_BENCH_LIB}" ${CMAKE_DL_LIBS})
+    endif()
+
     include(CheckIPOSupported)
     check_ipo_supported(RESULT UNIPAR_HAS_LTO OUTPUT UNIPAR_LTO_ERR)
     if(UNIPAR_HAS_LTO)

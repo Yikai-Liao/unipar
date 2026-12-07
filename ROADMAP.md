@@ -9,13 +9,10 @@ This page tracks unfinished work and its acceptance conditions. Current behavior
 - **Standalone public header audit target:** add a CMake compile-check target verifying every header under `cpp/include/` compiles standalone with only `-Icpp/include` under `-std=c++20 -Wall -Wextra -Wpedantic -pedantic-errors -Werror`.
 - **Extended SIMD combinators:** expand explicit vectorized stages in `cpp/src/simd.cpp` (such as affine maps and `min`/`max` reductions) while preserving zero-Highway public headers and the `simd-kernels-concise` Core SLOC ceiling.
 
-## Rust implementation (planned)
+## Rust engine
 
-A native Rust port in `rust/unipar/` is planned to implement the shared runtime contracts in [`conformance/semantics.md`](conformance/semantics.md) with idiomatic Rust ownership and `Send`/`Sync` guarantees:
-
-1. **Unified work-stealing + shard-affinity executor:** bounded lock-free SPMC steal rings paired with per-shard local affinity queues, atomic lane co-location groups, and deadlock-free reentrant `block_on` pinning.
-2. **Speculative non-blocking async I/O & timers:** generation-aligned user-space completion pipeline backed by sharded OS readiness pollers (`kqueue` / `epoll` / `IOCP`) and an intrusive 4-ary timer heap without `io_uring` lock-in.
-3. **Cross-language conformance & benchmarks:** register `[code.languages.rust]` in `policy.toml` and add Rust worker targets in `bench/rust/` once the crate passes the shared contracts in [`conformance/semantics.md`](conformance/semantics.md).
+- **Native `kqueue` / `epoll` / `IOCP` shard poller backends:** upgrade `rust/unipar/src/poller.rs` from its portable `poll(2)` kernel fallback to dedicated OS readiness backends (`kqueue` on macOS/BSD, `epoll` on Linux, `IOCP` on Windows) behind `ShardPoller`. Done when `async_pingpong/32x32@t4` matches or beats `mio`-backed peers across macOS and Linux CI.
+- **Out-of-process crash-isolated supervisor in Rust:** extend `ShmContext` and `IsolatedKernel` in `rust/unipar/src/shm.rs` with supervised child-process execution and automatic worker respawn matching `cpp/src/process.cpp`. Done when `SIGSEGV`/abort faults inside isolated Rust kernels recover into `FaultKind::WorkerCrashed` without poisoning the parent runtime.
 
 ## Benchmark tooling
 

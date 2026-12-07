@@ -34,6 +34,17 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#if defined(UNIPAR_HAS_RUST_BENCH)
+extern "C" {
+struct RustBenchHandle;
+RustBenchHandle* unipar_rust_bench_prepare(std::uint32_t op_id, const std::uint8_t* col_ptr,
+                                           std::size_t col_len, std::uint64_t seed);
+void unipar_rust_bench_run_batch(RustBenchHandle* handle, std::size_t batch);
+int unipar_rust_bench_verify(const RustBenchHandle* handle, std::uint64_t* out_digest);
+void unipar_rust_bench_destroy(RustBenchHandle* handle);
+}
+#endif
+
 namespace {
 
 constexpr unsigned WORKER_THREADS = 4;
@@ -42,6 +53,52 @@ constexpr unsigned WORKER_THREADS = 4;
     const auto slash = col.find('/');
     return slash == std::string_view::npos ? col : col.substr(0, slash);
 }
+
+#if defined(UNIPAR_HAS_RUST_BENCH)
+[[nodiscard]] inline bool is_rust_column(std::string_view col) noexcept {
+    const auto name = impl_name(col);
+    return name == "rust-unipar" || name == "rayon-tokio";
+}
+
+class RustFfiKernel final : public benchkit::Kernel {
+public:
+    RustFfiKernel(std::uint32_t op_id, std::string_view col, std::uint64_t seed)
+        : handle_(unipar_rust_bench_prepare(
+              op_id, reinterpret_cast<const std::uint8_t*>(col.data()), col.size(), seed)) {
+        if (handle_ == nullptr) {
+            throw std::runtime_error("failed to prepare Rust benchmark kernel");
+        }
+    }
+
+    ~RustFfiKernel() override {
+        if (handle_ != nullptr) {
+            unipar_rust_bench_destroy(handle_);
+        }
+    }
+
+    RustFfiKernel(const RustFfiKernel&) = delete;
+    RustFfiKernel& operator=(const RustFfiKernel&) = delete;
+
+    void run_batch(std::size_t batch) override {
+        unipar_rust_bench_run_batch(handle_, batch);
+    }
+
+    benchkit::VerifyResult verify(std::size_t /*batch*/) override {
+        benchkit::VerifyResult r;
+        std::uint64_t digest = 0;
+        const int ok = unipar_rust_bench_verify(handle_, &digest);
+        r.ok = (ok == 1);
+        r.digest = digest;
+        if (!r.ok) {
+            r.error = "Rust benchmark kernel digest verification failed";
+        }
+        return r;
+    }
+
+private:
+    RustBenchHandle* handle_ = nullptr;
+};
+#endif
 
 // ----------------------------------------------------------------------------
 // Portable C++20 std::thread Pool Reference (`std-pool`)
@@ -955,14 +1012,25 @@ int main(int argc, char** argv) {
     reg.set_flags(std::string("cxx20-release-t4-") + unipar::simd_target() + "-" +
                   unipar::io::backend());
 
+    const auto with_rust_cols = [](std::initializer_list<std::string> base_cols) {
+        std::vector<std::string> cols(base_cols);
+#if defined(UNIPAR_HAS_RUST_BENCH)
+        cols.insert(cols.begin() + 1, {"rust-unipar/t4", "rayon-tokio/t4"});
+#endif
+        return cols;
+    };
+
     reg.add_case({
         .id = "simd_dot/2m@t4",
         .operation = "simd_dot",
         .axes = {{"profile", "2m"}},
         .work_units = SimdDotKernel::COUNT * 2 * sizeof(double),
         .unit = "bytes",
-        .columns = {"unipar/t4", "std-pool/t4", "serial/t4"},
-        .prepare = [](std::string_view col, std::uint64_t seed) {
+        .columns = with_rust_cols({"unipar/t4", "std-pool/t4", "serial/t4"}),
+        .prepare = [](std::string_view col, std::uint64_t seed) -> std::unique_ptr<benchkit::Kernel> {
+#if defined(UNIPAR_HAS_RUST_BENCH)
+            if (is_rust_column(col)) return std::make_unique<RustFfiKernel>(1U, col, seed);
+#endif
             return std::make_unique<SimdDotKernel>(col, seed);
         },
     });
@@ -973,8 +1041,11 @@ int main(int argc, char** argv) {
         .axes = {{"profile", "64k"}},
         .work_units = ParallelForFineKernel::COUNT,
         .unit = "items",
-        .columns = {"unipar/t4", "std-pool/t4", "serial/t4"},
-        .prepare = [](std::string_view col, std::uint64_t seed) {
+        .columns = with_rust_cols({"unipar/t4", "std-pool/t4", "serial/t4"}),
+        .prepare = [](std::string_view col, std::uint64_t seed) -> std::unique_ptr<benchkit::Kernel> {
+#if defined(UNIPAR_HAS_RUST_BENCH)
+            if (is_rust_column(col)) return std::make_unique<RustFfiKernel>(2U, col, seed);
+#endif
             return std::make_unique<ParallelForFineKernel>(col, seed);
         },
     });
@@ -985,8 +1056,11 @@ int main(int argc, char** argv) {
         .axes = {{"profile", "2k"}},
         .work_units = 1,
         .unit = "calls",
-        .columns = {"unipar/t4", "std-pool/t4", "serial/t4"},
-        .prepare = [](std::string_view col, std::uint64_t seed) {
+        .columns = with_rust_cols({"unipar/t4", "std-pool/t4", "serial/t4"}),
+        .prepare = [](std::string_view col, std::uint64_t seed) -> std::unique_ptr<benchkit::Kernel> {
+#if defined(UNIPAR_HAS_RUST_BENCH)
+            if (is_rust_column(col)) return std::make_unique<RustFfiKernel>(3U, col, seed);
+#endif
             return std::make_unique<ImbalancedStealKernel>(col, seed);
         },
     });
@@ -997,8 +1071,11 @@ int main(int argc, char** argv) {
         .axes = {{"profile", "128k"}},
         .work_units = SkewedGroupByKernel::RECORDS,
         .unit = "items",
-        .columns = {"unipar/t4", "std-pool/t4", "serial/t4"},
-        .prepare = [](std::string_view col, std::uint64_t seed) {
+        .columns = with_rust_cols({"unipar/t4", "std-pool/t4", "serial/t4"}),
+        .prepare = [](std::string_view col, std::uint64_t seed) -> std::unique_ptr<benchkit::Kernel> {
+#if defined(UNIPAR_HAS_RUST_BENCH)
+            if (is_rust_column(col)) return std::make_unique<RustFfiKernel>(4U, col, seed);
+#endif
             return std::make_unique<SkewedGroupByKernel>(col, seed);
         },
     });
@@ -1009,8 +1086,11 @@ int main(int argc, char** argv) {
         .axes = {{"profile", "8k"}},
         .work_units = CoroDispatchKernel::COUNT,
         .unit = "items",
-        .columns = {"unipar/t4", "std-pool/t4"},
-        .prepare = [](std::string_view col, std::uint64_t seed) {
+        .columns = with_rust_cols({"unipar/t4", "std-pool/t4"}),
+        .prepare = [](std::string_view col, std::uint64_t seed) -> std::unique_ptr<benchkit::Kernel> {
+#if defined(UNIPAR_HAS_RUST_BENCH)
+            if (is_rust_column(col)) return std::make_unique<RustFfiKernel>(5U, col, seed);
+#endif
             return std::make_unique<CoroDispatchKernel>(col, seed);
         },
     });
@@ -1021,8 +1101,11 @@ int main(int argc, char** argv) {
         .axes = {{"profile", "32x32"}},
         .work_units = 1,
         .unit = "calls",
-        .columns = {"unipar/t4", "std-pool/t4"},
-        .prepare = [](std::string_view col, std::uint64_t seed) {
+        .columns = with_rust_cols({"unipar/t4", "std-pool/t4"}),
+        .prepare = [](std::string_view col, std::uint64_t seed) -> std::unique_ptr<benchkit::Kernel> {
+#if defined(UNIPAR_HAS_RUST_BENCH)
+            if (is_rust_column(col)) return std::make_unique<RustFfiKernel>(6U, col, seed);
+#endif
             return std::make_unique<AsyncPingPongKernel>(col, seed);
         },
     });

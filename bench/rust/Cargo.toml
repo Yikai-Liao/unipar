@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MIT
+[workspace]
+
+[package]
+name = "unipar_rust_bench"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[lib]
+name = "unipar_rust_bench"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+unipar = { path = "../../rust/unipar" }
+rayon = "1.12.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
