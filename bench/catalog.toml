@@ -7,7 +7,7 @@ title = "Unipar"
 repo = "Yikai-Liao/unipar"
 primary = "unipar"
 language = "cpp"
-library_paths = ["cpp/include", "cpp/src"]
+library_paths = ["cpp/include", "cpp/src", "rust/unipar/src"]
 
 [build]
 type = "cmake"
@@ -21,9 +21,21 @@ label = "Workload Profile"
 
 [[implementations]]
 id = "unipar"
-label = "Unipar (M+N Core)"
+label = "Unipar C++20 (M+N Core)"
 role = "primary"
 language = "cpp"
+
+[[implementations]]
+id = "rust-unipar"
+label = "Unipar Rust (M+N Core)"
+role = "peer"
+language = "rust"
+
+[[implementations]]
+id = "rayon-tokio"
+label = "Rust Rayon 1.12 + Tokio 1.54"
+role = "peer"
+language = "rust"
 
 [[implementations]]
 id = "std-pool"

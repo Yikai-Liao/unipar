@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "unipar"
+description = "Unified work-stealing + shard-affinity execution, speculative async I/O, and crash-isolated shared-memory substrate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# Adapter-edge feature gates isolated under `src/compat/`:
+tokio-io = []
+tokio-shadow = ["tokio-io"]
+hyper-compat = ["tokio-io"]
+
+[lints]
+workspace = true

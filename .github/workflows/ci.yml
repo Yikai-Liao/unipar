@@ -46,6 +46,7 @@ jobs:
           cmake --build build -j 4
           ctest --test-dir build --output-on-failure -V
           ./build/unipar_bench_worker
+          cargo test --manifest-path rust/Cargo.toml --workspace
       - name: AddressSanitizer + UndefinedBehaviorSanitizer Suite (Linux)
         if: runner.os == 'Linux'
         env:
