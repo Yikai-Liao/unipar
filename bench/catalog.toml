@@ -7,7 +7,7 @@ title = "Unipar"
 repo = "Yikai-Liao/unipar"
 primary = "unipar"
 language = "cpp"
-library_paths = ["cpp/include", "cpp/src", "rust/unipar/src"]
+library_paths = ["cpp/include", "cpp/src"]
 
 [build]
 type = "cmake"
