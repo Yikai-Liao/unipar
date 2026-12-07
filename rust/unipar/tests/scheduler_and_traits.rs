@@ -297,3 +297,53 @@ fn shm_pod_slice_isolation_and_result_short_circuit_collection() {
         .collect();
     assert_eq!(short_circuit.unwrap_err().kind(), FaultKind::WorkerCrashed);
 }
+
+#[test]
+fn owned_runtime_drop_stops_workers_and_cleans_queued_tasks() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct DropCounter(Arc<AtomicUsize>);
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    let drops = Arc::new(AtomicUsize::new(0));
+    for _ in 0..8 {
+        let rt = unipar::scheduler::UnifiedRuntime::new(2);
+        let sum = rt.block_on(async {
+            let (a, b) = rt.join(|| 19_u64, || 23_u64);
+            a + b
+        });
+        assert_eq!(sum, 42);
+
+        let token = DropCounter(Arc::clone(&drops));
+        rt.spawn_detached(None, async move {
+            let _keep = token;
+            unipar::time::sleep(Duration::from_secs(60)).await;
+        });
+        drop(rt);
+    }
+    // Every dropped owned runtime joined its workers and freed unexecuted/pending tasks!
+    assert_eq!(drops.load(Ordering::Acquire), 8);
+}
+
+#[cfg(unix)]
+#[test]
+fn borrowed_socket_write_to_closed_peer_returns_error_without_sigpipe() {
+    use std::os::fd::AsFd as _;
+    use std::os::unix::net::UnixStream;
+    use unipar::io::AsyncBorrowedSocket;
+
+    let (tx, rx) = UnixStream::pair().unwrap();
+    tx.set_nonblocking(true).unwrap();
+    drop(rx);
+
+    unipar::block_on(async {
+        let mut sock = AsyncBorrowedSocket::from_borrowed_fd(tx.as_fd());
+        let err = sock.write_all(b"ping-after-close").await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    });
+}

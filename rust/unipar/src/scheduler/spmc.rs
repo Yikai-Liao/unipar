@@ -45,7 +45,7 @@ unsafe impl Sync for JobRef {}
 impl JobRef {
     /// Wraps a non-null provenance-carrying pointer.
     #[must_use]
-    pub const fn from_ptr(ptr: NonNull<()>) -> Self {
+    pub(crate) const fn from_ptr(ptr: NonNull<()>) -> Self {
         Self(ptr)
     }
 
@@ -59,7 +59,7 @@ impl JobRef {
 
     /// Attempts to wrap a raw `*mut ()`, returning `None` for null.
     #[must_use]
-    pub fn try_from_ptr(raw: *mut ()) -> Option<Self> {
+    pub(crate) fn try_from_ptr(raw: *mut ()) -> Option<Self> {
         NonNull::new(raw).map(Self)
     }
 

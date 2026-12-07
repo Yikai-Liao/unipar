@@ -249,6 +249,8 @@ pub struct AsyncBorrowedSocket<'a> {
     read_misses: u8,
     #[cfg(unix)]
     write_misses: u8,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    nosigpipe_set: bool,
 }
 
 #[cfg(unix)]
@@ -260,6 +262,8 @@ impl<'a> AsyncBorrowedSocket<'a> {
             fd,
             read_misses: 0,
             write_misses: 0,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            nosigpipe_set: false,
         }
     }
 
@@ -296,9 +300,92 @@ mod unix_borrowed_io {
     use crate::poller::{Interest, SpeculativeStage};
     use crate::scheduler::with_current_or_global_poller_ctx;
 
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const SOL_SOCKET: i32 = 0xffff;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const SO_NOSIGPIPE: i32 = 0x1022;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const F_SETNOSIGPIPE: i32 = 73;
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const MSG_NOSIGNAL: i32 = 0x4000;
+    #[cfg(target_os = "freebsd")]
+    const MSG_NOSIGNAL: i32 = 0x2_0000;
+    #[cfg(any(target_os = "netbsd", target_os = "openbsd"))]
+    const MSG_NOSIGNAL: i32 = 0x0400;
+
     unsafe extern "C" {
         fn read(fd: i32, buf: *mut core::ffi::c_void, count: usize) -> isize;
         fn write(fd: i32, buf: *const core::ffi::c_void, count: usize) -> isize;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        fn setsockopt(
+            socket: i32,
+            level: i32,
+            option_name: i32,
+            option_value: *const core::ffi::c_void,
+            option_len: u32,
+        ) -> i32;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        fn fcntl(fd: i32, cmd: i32, arg: i32) -> i32;
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))]
+        fn send(socket: i32, buffer: *const core::ffi::c_void, length: usize, flags: i32) -> isize;
+    }
+
+    fn write_nosigpipe(sock: &mut AsyncBorrowedSocket<'_>, buf: &[u8]) -> isize {
+        let raw_fd = sock.fd.as_raw_fd();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            if !sock.nosigpipe_set {
+                let one: i32 = 1;
+                // SAFETY: `raw_fd` is borrowed live for `'a` and `one` is a valid 4-byte `i32`.
+                let rc = unsafe {
+                    setsockopt(
+                        raw_fd,
+                        SOL_SOCKET,
+                        SO_NOSIGPIPE,
+                        (&raw const one).cast(),
+                        core::mem::size_of::<i32>() as u32,
+                    )
+                };
+                if rc != 0 {
+                    // SAFETY: Fallback for pipe/FIFO descriptors on Darwin XNU (`F_SETNOSIGPIPE`).
+                    let _ = unsafe { fcntl(raw_fd, F_SETNOSIGPIPE, 1) };
+                }
+                sock.nosigpipe_set = true;
+            }
+            // SAFETY: `raw_fd` has `SO_NOSIGPIPE`/`F_SETNOSIGPIPE` set and `buf` is valid on stack.
+            unsafe { write(raw_fd, buf.as_ptr().cast(), buf.len()) }
+        }
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))]
+        {
+            // SAFETY: `send` with `MSG_NOSIGNAL` suppresses `SIGPIPE` per call on POSIX sockets.
+            unsafe { send(raw_fd, buf.as_ptr().cast(), buf.len(), MSG_NOSIGNAL) }
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "android",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )))]
+        {
+            // SAFETY: `raw_fd` is live for `'a` and `buf` is valid on stack.
+            unsafe { write(raw_fd, buf.as_ptr().cast(), buf.len()) }
+        }
     }
 
     impl AsyncRead for AsyncBorrowedSocket<'_> {
@@ -337,9 +424,7 @@ mod unix_borrowed_io {
             buf: &[u8],
         ) -> Poll<io::Result<usize>> {
             let raw_fd = self.fd.as_raw_fd();
-            // SAFETY: `raw_fd` is live for lifetime `'a` of `BorrowedFd<'a>`, and `buf` is
-            // shared on stack for the duration of this synchronous non-blocking syscall.
-            let rc = unsafe { write(raw_fd, buf.as_ptr().cast(), buf.len()) };
+            let rc = write_nosigpipe(&mut self, buf);
             if rc >= 0 {
                 self.write_misses = 0;
                 return Poll::Ready(Ok(rc as usize));

@@ -29,7 +29,7 @@ use spmc::{CachePadded, JobRef, SpmcQueue};
 /// Includes `UnsafeCell<()>` so `&TaskNode` / `*const TaskNode` never carries a
 /// `Freeze` (`readonly`) tag when embedded at offset `0` of a `#[repr(C)]` task struct.
 #[repr(C, align(8))]
-pub struct TaskNode {
+pub(crate) struct TaskNode {
     invoke: unsafe fn(*const Self),
     drop_unexecuted: unsafe fn(*const Self),
     _not_freeze: UnsafeCell<()>,
@@ -52,7 +52,7 @@ impl core::fmt::Debug for TaskNode {
 impl TaskNode {
     /// Constructs a `TaskNode` header with execution and shutdown-cleanup hooks.
     #[must_use]
-    pub const fn new(
+    pub(crate) const fn new(
         invoke: unsafe fn(*const Self),
         drop_unexecuted: unsafe fn(*const Self),
     ) -> Self {
@@ -72,7 +72,7 @@ impl TaskNode {
     /// `container_ptr` must be non-null, 8-byte aligned, and carry provenance over the entire
     /// enclosing allocation (not merely a subfield reference).
     #[must_use]
-    pub unsafe fn tag_container<T>(container_ptr: *mut T) -> JobRef {
+    pub(crate) unsafe fn tag_container<T>(container_ptr: *mut T) -> JobRef {
         debug_assert_eq!(container_ptr.addr() & 7, 0);
         let tagged = container_ptr.cast::<()>().map_addr(|a| a | 1);
         // SAFETY: `a | 1` is non-zero and `map_addr` preserves `container_ptr`'s provenance.
@@ -87,13 +87,13 @@ const TASK_NOTIFIED_WHILE_RUNNING: usize = 3;
 
 #[derive(Clone)]
 enum RuntimeRef {
-    Global(&'static UnifiedRuntime),
-    Owned(Weak<UnifiedRuntime>),
+    Global(&'static RuntimeInner),
+    Owned(Weak<RuntimeInner>),
 }
 
 impl RuntimeRef {
     #[inline]
-    fn with_runtime(&self, f: impl FnOnce(&UnifiedRuntime)) -> bool {
+    fn with_runtime(&self, f: impl FnOnce(&RuntimeInner)) -> bool {
         match self {
             Self::Global(rt) => {
                 f(rt);
@@ -343,7 +343,7 @@ impl<F: Future<Output = ()> + Send + 'static> AsyncTask<F> {
 /// Per-thread worker state using `Cell` fields so reentrant `PinGuard` or
 /// `compute_in_place` polls never create overlapping `&mut` references.
 struct WorkerTls {
-    runtime_ptr: Cell<*const UnifiedRuntime>,
+    runtime_ptr: Cell<*const RuntimeInner>,
     shard_index: Cell<usize>,
     pinned_depth: Cell<u32>,
     join_depth: Cell<u32>,
@@ -383,7 +383,7 @@ impl WorkerTls {
         x
     }
 
-    fn bound_to(&self, rt: &UnifiedRuntime) -> Option<usize> {
+    fn bound_to(&self, rt: &RuntimeInner) -> Option<usize> {
         if ptr::eq(self.runtime_ptr.get(), ptr::from_ref(rt)) {
             Some(self.shard_index.get())
         } else {
@@ -432,13 +432,13 @@ pub(crate) fn with_current_or_global_poller_ctx<R>(
     WORKER_TLS.with(|tls| {
         let ptr = tls.runtime_ptr.get();
         if !ptr.is_null() {
-            // SAFETY: `runtime_ptr` is non-null only while `worker_loop` holds `Arc<UnifiedRuntime>`.
+            // SAFETY: `runtime_ptr` is non-null only while `worker_loop` holds `Arc<RuntimeInner>`.
             let rt = unsafe { &*ptr };
             let idx = tls.shard_index.get() % rt.shards.len();
             f(&rt.shards[idx].poller, true)
         } else {
             let rt = UnifiedRuntime::global();
-            f(&rt.shards[0].poller, false)
+            f(&rt.inner.shards[0].poller, false)
         }
     })
 }
@@ -456,13 +456,13 @@ const SUB_LIVE_BIT: u64 = 1u64;
 /// `pin_state` packs `(active_pins: u32) << 32 | (substitute_live: u32)` into a single
 /// `AtomicU64` (formally verified in `tools/verify_proofs.py` obligation `4b` to prevent
 /// lost-substitute exit races without sequentially-consistent fences).
-pub struct Shard {
+pub(crate) struct Shard {
     /// Unpinned work-stealable SPMC ring.
-    pub deque: Box<SpmcQueue>,
+    pub(crate) deque: Box<SpmcQueue>,
     /// Cross-thread shard-affinitized MPMC mailbox.
-    pub mailbox: Mailbox,
+    pub(crate) mailbox: Mailbox,
     /// Per-shard speculative poller and 4-ary timer heap.
-    pub poller: DefaultShardPoller,
+    pub(crate) poller: DefaultShardPoller,
     pin_state: AtomicU64,
 }
 
@@ -486,14 +486,22 @@ impl Shard {
     }
 }
 
-/// Unified `P`-worker runtime hosting both work-stealing compute and shard-affinitized async I/O.
-pub struct UnifiedRuntime {
+struct RuntimeInner {
     shards: Box<[CachePadded<Shard>]>,
     global_injector: Mailbox,
     idle_mask: CachePadded<AtomicU64>,
     stopping: AtomicBool,
     workers: Mutex<Vec<JoinHandle<()>>>,
     substitutes: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// Unified `P`-worker runtime hosting both work-stealing compute and shard-affinitized async I/O.
+///
+/// Worker threads hold strong references only to [`RuntimeInner`], so dropping the last
+/// external `UnifiedRuntime` (or `Arc<UnifiedRuntime>`) deterministically signals shutdown,
+/// joins all primary and substitute workers, and releases any unexecuted tasks.
+pub struct UnifiedRuntime {
+    inner: Arc<RuntimeInner>,
 }
 
 impl core::fmt::Debug for UnifiedRuntime {
@@ -537,7 +545,7 @@ impl UnifiedRuntime {
         let count = num_threads.max(1);
         let shards: Vec<CachePadded<Shard>> =
             (0..count).map(|_| CachePadded(Shard::new())).collect();
-        let rt = Arc::new(Self {
+        let inner = Arc::new(RuntimeInner {
             shards: shards.into_boxed_slice(),
             global_injector: Mailbox::new(),
             idle_mask: CachePadded(AtomicU64::new(0)),
@@ -547,12 +555,12 @@ impl UnifiedRuntime {
         });
 
         {
-            let mut handles = rt
+            let mut handles = inner
                 .workers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for idx in 0..count {
-                let clone = Arc::clone(&rt);
+                let clone = Arc::clone(&inner);
                 let handle = thread::Builder::new()
                     .name(format!("unipar-w{idx}"))
                     .spawn(move || clone.worker_loop(idx, false))
@@ -560,19 +568,89 @@ impl UnifiedRuntime {
                 handles.push(handle);
             }
         }
-        rt
+        Arc::new(Self { inner })
     }
 
     /// Number of primary physical shards in this runtime.
     #[must_use]
     pub fn worker_count(&self) -> usize {
-        self.shards.len()
+        self.inner.shards.len()
     }
 
-    /// Exposes shard diagnostics for integration tests.
+    /// Crate-internal shard accessor for I/O deregistration.
     #[must_use]
-    pub fn shard(&self, index: usize) -> &Shard {
-        &self.shards[index % self.shards.len()]
+    pub(crate) fn shard(&self, index: usize) -> &Shard {
+        &self.inner.shards[index % self.inner.shards.len()]
+    }
+
+    /// Spawns a `'static` future onto the process-wide global runtime without `Weak` upgrades.
+    pub fn spawn_global_detached<F>(affinity_shard: Option<usize>, fut: F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let inner: &'static RuntimeInner = Self::global().inner.as_ref();
+        AsyncTask::spawn_with_ref(RuntimeRef::Global(inner), affinity_shard, fut);
+    }
+
+    /// Spawns an owned `'static` future onto this runtime instance.
+    pub fn spawn_detached<F>(&self, affinity_shard: Option<usize>, fut: F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        if let Some(global) = GLOBAL_RUNTIME.get()
+            && Arc::ptr_eq(&self.inner, &global.inner)
+        {
+            AsyncTask::spawn_with_ref(
+                RuntimeRef::Global(global.inner.as_ref()),
+                affinity_shard,
+                fut,
+            );
+            return;
+        }
+        AsyncTask::spawn_with_ref(
+            RuntimeRef::Owned(Arc::downgrade(&self.inner)),
+            affinity_shard,
+            fut,
+        );
+    }
+
+    /// Synchronously drives `fut` to completion with deadlock-free `PinGuard` reentrancy.
+    pub fn block_on<F: Future>(&self, fut: F) -> F::Output {
+        self.inner.block_on(fut)
+    }
+
+    /// Stack-anchored cooperative compute execution allowing non-`'static` stack borrows.
+    pub fn compute_in_place<F, R>(&self, f: F) -> R
+    where
+        F: FnOnce() -> R + Send,
+        R: Send,
+    {
+        self.inner.compute_in_place(f)
+    }
+
+    /// Scoped fork-join with $O(D)$ stack depth via `StealHandle` atomic pointer revocation.
+    pub fn join<A, B, RA, RB>(&self, left: A, right: B) -> (RA, RB)
+    where
+        A: FnOnce() -> RA + Send,
+        B: FnOnce() -> RB + Send,
+        RA: Send,
+        RB: Send,
+    {
+        self.inner.join(left, right)
+    }
+
+    /// Flat $O(1)$-stack guided work-gang executing `num_chunks` chunks across up to `P` workers.
+    pub fn parallel_for_chunks<F>(&self, num_chunks: usize, body: F)
+    where
+        F: Fn(usize) + Sync,
+    {
+        self.inner.parallel_for_chunks(num_chunks, body);
+    }
+}
+
+impl RuntimeInner {
+    fn worker_count(&self) -> usize {
+        self.shards.len()
     }
 
     fn shard_owner_unpinned(&self, tls: &WorkerTls, idx: usize) -> bool {
@@ -585,7 +663,7 @@ impl UnifiedRuntime {
     ///
     /// Avoids spurious peer wakeups when `job` lands in the private `LifoSlot` with
     /// nothing stealable in `shard.deque`.
-    pub fn post(&self, job: JobRef) {
+    pub(crate) fn post(&self, job: JobRef) {
         let pushed_locally = WORKER_TLS.with(|tls| {
             if let Some(idx) = tls.bound_to(self)
                 && self.shard_owner_unpinned(tls, idx)
@@ -610,7 +688,7 @@ impl UnifiedRuntime {
 
     /// Posts a shard-affinitized job to `shard_index` (`AffRing` when local & unpinned,
     /// `Mailbox` otherwise).
-    pub fn post_on(&self, shard_index: usize, job: JobRef) {
+    pub(crate) fn post_on(&self, shard_index: usize, job: JobRef) {
         let target = shard_index % self.shards.len();
         let (placed_aff, is_same_shard) = WORKER_TLS.with(|tls| {
             if tls.bound_to(self) == Some(target) {
@@ -626,29 +704,6 @@ impl UnifiedRuntime {
                 self.shards[target].poller.wake();
             }
         }
-    }
-
-    /// Spawns a `'static` future onto the process-wide global runtime without `Weak` upgrades.
-    pub fn spawn_global_detached<F>(affinity_shard: Option<usize>, fut: F)
-    where
-        F: Future<Output = ()> + Send + 'static,
-    {
-        let rt: &'static Self = Self::global().as_ref();
-        AsyncTask::spawn_with_ref(RuntimeRef::Global(rt), affinity_shard, fut);
-    }
-
-    /// Spawns an owned `'static` future onto this runtime instance.
-    pub fn spawn_detached<F>(self: &Arc<Self>, affinity_shard: Option<usize>, fut: F)
-    where
-        F: Future<Output = ()> + Send + 'static,
-    {
-        if let Some(global) = GLOBAL_RUNTIME.get()
-            && Arc::ptr_eq(self, global)
-        {
-            AsyncTask::spawn_with_ref(RuntimeRef::Global(global.as_ref()), affinity_shard, fut);
-            return;
-        }
-        AsyncTask::spawn_with_ref(RuntimeRef::Owned(Arc::downgrade(self)), affinity_shard, fut);
     }
 
     fn wake_idle_peers(&self, max_to_wake: usize, skip_shard: Option<usize>) {
@@ -800,7 +855,7 @@ impl UnifiedRuntime {
 
     fn worker_loop(self: Arc<Self>, idx: usize, is_substitute: bool) {
         struct TlsFlushAndReset<'a> {
-            rt: &'a UnifiedRuntime,
+            rt: &'a RuntimeInner,
             idx: usize,
         }
         impl Drop for TlsFlushAndReset<'_> {
@@ -978,7 +1033,7 @@ impl UnifiedRuntime {
     /// Synchronously drives `fut` to completion with deadlock-free `PinGuard` reentrancy.
     pub fn block_on<F: Future>(self: &Arc<Self>, fut: F) -> F::Output {
         struct PinScope<'a> {
-            rt: &'a Arc<UnifiedRuntime>,
+            rt: &'a Arc<RuntimeInner>,
             shard: Option<usize>,
         }
         impl Drop for PinScope<'_> {
@@ -1165,7 +1220,7 @@ impl UnifiedRuntime {
         }
 
         struct DepthAndThiefGuard<'a, B, RB> {
-            rt: &'a UnifiedRuntime,
+            rt: &'a RuntimeInner,
             handle: Arc<StealHandle<B, RB>>,
             must_wait_for_thief: bool,
             allow_help: bool,
@@ -1440,38 +1495,49 @@ impl UnifiedRuntime {
 
 impl Drop for UnifiedRuntime {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Release);
-        for shard in &self.shards {
+        self.inner.stopping.store(true, Ordering::Release);
+        for shard in &self.inner.shards {
             shard.poller.wake();
         }
-        let handles = core::mem::take(
-            self.workers
-                .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let handles = {
+            let mut guard = self
+                .inner
+                .workers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            core::mem::take(&mut *guard)
+        };
         for handle in handles {
             let _ = handle.join();
         }
-        let sub_handles = core::mem::take(
-            self.substitutes
-                .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        for handle in sub_handles {
-            let _ = handle.join();
+        loop {
+            let sub_handles = {
+                let mut guard = self
+                    .inner
+                    .substitutes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                core::mem::take(&mut *guard)
+            };
+            if sub_handles.is_empty() {
+                break;
+            }
+            for handle in sub_handles {
+                let _ = handle.join();
+            }
         }
 
         // Drain any residual queued references so shutting down leaks zero `Arc`s.
-        for shard in &self.shards {
+        for shard in &self.inner.shards {
             while let Some(job) = shard.deque.pop() {
-                Self::drop_unexecuted_job(job);
+                RuntimeInner::drop_unexecuted_job(job);
             }
             while let Some(job) = shard.mailbox.pop() {
-                Self::drop_unexecuted_job(job);
+                RuntimeInner::drop_unexecuted_job(job);
             }
         }
-        while let Some(job) = self.global_injector.pop() {
-            Self::drop_unexecuted_job(job);
+        while let Some(job) = self.inner.global_injector.pop() {
+            RuntimeInner::drop_unexecuted_job(job);
         }
     }
 }
