@@ -5,7 +5,7 @@
     "": {
       "name": "unipar-tools",
       "devDependencies": {
-        "@yikai/foundry": "github:Yikai-Liao/foundry#main",
+        "@yikai/foundry": "github:Yikai-Liao/foundry#130d7884f4c3d6e04515992798c18c9eb11d5a24",
       },
     },
   },
@@ -68,7 +68,7 @@
 
     "@octokit/types": ["@octokit/types@18.0.0", "https://registry.npmmirror.com/@octokit/types/-/types-18.0.0.tgz", { "dependencies": { "@octokit/openapi-types": "^29.0.1" } }, "sha512-l6bAF43PNxkJp6g+W4PjoUSSkxHomXw2nOum5CTftJz1NlV3vu93NImgOYtLf6CbBUb5j+fiuzW0PPQ5JTSvZA=="],
 
-    "@yikai/foundry": ["@yikai/foundry@github:Yikai-Liao/foundry#84f18c8", { "dependencies": { "@actions/github": "^9.0.0", "@ast-grep/lang-c": "^0.0.6", "@ast-grep/lang-cpp": "^0.0.6", "@ast-grep/lang-go": "^0.0.6", "@ast-grep/lang-python": "^0.0.6", "@ast-grep/lang-rust": "0.0.7", "@ast-grep/napi": "0.51.2", "@observablehq/plot": "^0.6.19", "commander": "^15.1.0", "diff": "8.0.2", "linkedom": "^0.18.15", "proper-lockfile": "4.1.2", "smol-toml": "^1.9.1", "string-pixel-width": "^1.11.0", "zod": "^4.0.0" }, "bin": { "foundry": "./src/cli.ts" } }, "Yikai-Liao-foundry-84f18c8", "sha512-D8tV7XmdRMtxxB9cYdI/XqwQ+VOU2UrfH3xaxe1+0iJu8VL6FJJhPUYEIbzB9QBAblDPn9KfQzuYbEZBc+Sq6g=="],
+    "@yikai/foundry": ["@yikai/foundry@github:Yikai-Liao/foundry#130d788", { "dependencies": { "@actions/github": "^9.0.0", "@ast-grep/lang-c": "^0.0.6", "@ast-grep/lang-cpp": "^0.0.6", "@ast-grep/lang-go": "^0.0.6", "@ast-grep/lang-python": "^0.0.6", "@ast-grep/lang-rust": "0.0.7", "@ast-grep/napi": "0.51.2", "@observablehq/plot": "^0.6.19", "commander": "^15.1.0", "diff": "8.0.2", "linkedom": "^0.18.15", "proper-lockfile": "4.1.2", "smol-toml": "^1.9.1", "string-pixel-width": "^1.11.0", "zod": "^4.0.0" }, "bin": { "foundry": "./src/cli.ts" } }, "Yikai-Liao-foundry-130d788", "sha512-dhSX19BMZ00jL0UmsaezKEN8uzkfowgeeFydtB2RjdDvTpj16rcjjCy1vqDCzJidUTDp2AddwRCSYhCfLtOaRQ=="],
 
     "before-after-hook": ["before-after-hook@4.0.0", "https://registry.npmmirror.com/before-after-hook/-/before-after-hook-4.0.0.tgz", {}, "sha512-q6tR3RPqIB1pMiTRMFcZwuG5T8vwp+vUvEG0vuI6B+Rikh5BfPp2fQ82c925FOs+b0lcFQ8CFrL+KbilfZFhOQ=="],
 

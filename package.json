@@ -1,12 +1,12 @@
 {
   "name": "unipar-tools",
   "private": true,
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "tools": "foundry",
     "check": "foundry check"
   },
   "devDependencies": {
-    "@yikai/foundry": "github:Yikai-Liao/foundry#main"
+    "@yikai/foundry": "github:Yikai-Liao/foundry#130d7884f4c3d6e04515992798c18c9eb11d5a24"
   }
 }
