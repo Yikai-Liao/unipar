@@ -14,7 +14,9 @@ permissions:
 
 jobs:
   governance:
-    uses: Yikai-Liao/foundry/.github/workflows/governance.yml@main
+    uses: Yikai-Liao/foundry/.github/workflows/governance.yml@130d7884f4c3d6e04515992798c18c9eb11d5a24
+    with:
+      foundry-ref: 130d7884f4c3d6e04515992798c18c9eb11d5a24
 
   test:
     strategy:
@@ -77,15 +79,17 @@ jobs:
   pr-benchmarks:
     if: github.event_name == 'pull_request'
     needs: [governance, test]
-    uses: Yikai-Liao/foundry/.github/workflows/pr-benchmarks.yml@main
+    uses: Yikai-Liao/foundry/.github/workflows/pr-benchmarks.yml@130d7884f4c3d6e04515992798c18c9eb11d5a24
     with:
+      foundry-ref: 130d7884f4c3d6e04515992798c18c9eb11d5a24
       runner: ubuntu-24.04-arm
       apt-packages: libhwy-dev
 
   main-benchmarks:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [governance, test]
-    uses: Yikai-Liao/foundry/.github/workflows/main-benchmarks.yml@main
+    uses: Yikai-Liao/foundry/.github/workflows/main-benchmarks.yml@130d7884f4c3d6e04515992798c18c9eb11d5a24
     with:
+      foundry-ref: 130d7884f4c3d6e04515992798c18c9eb11d5a24
       runner: ubuntu-24.04-arm
       apt-packages: libhwy-dev
